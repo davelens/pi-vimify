@@ -18,15 +18,13 @@
  *     (`vimify.keys.prompt.n.toTranscript`); INSERT and the visual modes start
  *     with no entry key, so bind one there to enter from them
  *   - `i` returns to the prompt and keeps typing (INSERT)
- *   - `esc` or `ctrl+c` leaves INSERT for NORMAL, `esc` leaves a selection or
- *     closes the reader; `ctrl+c` leaves a selection and interrupts the running
- *     response in NORMAL; `close` has no default key, so bind `q` to it to
- *     leave the prompt in NORMAL
+ *   - `esc` leaves INSERT for NORMAL, `esc` leaves a selection or closes the
+ *     reader; `ctrl+c` leaves a selection; `close` has no default key, so bind
+ *     `q` to it to leave the prompt in NORMAL
  *   - A left click on the prompt or the transcript moves the cursor there
  * - Interrupt the running response:
- *   - `ctrl+c` in NORMAL aborts it, as Pi's `app.interrupt` does; INSERT leaves
- *     for NORMAL on `esc` or `ctrl+c`, so `ctrl+c` twice interrupts from
- *     anywhere
+ *   - `ctrl+c` in the prompt aborts it, as Pi's `app.interrupt` does; with no
+ *     response running, the prompt hands `ctrl+c` to Pi (`app.clear`)
  * - Move:
  *   - `j`/`k` by a line of the message, `gj`/`gk` (also `g<down>`/`g<up>`)
  *     by a row of the screen
@@ -224,12 +222,12 @@ class Vimify {
     const theme = ctx.ui.theme;
     // Resolve the colours now, so a token the theme does not know is reported
     // as a session error rather than thrown from the deferred install.
-    const borderTop = borderPaint(theme, "top", this.config.insertBorder.top);
-    const borderBottom = borderPaint(
-      theme,
-      "bottom",
-      this.config.insertBorder.bottom,
-    );
+    const border = (option: "insertBorder" | "normalBorder") => ({
+      top: borderPaint(theme, option, "top", this.config[option].top),
+      bottom: borderPaint(theme, option, "bottom", this.config[option].bottom),
+    });
+    const insertBorder = border("insertBorder");
+    const normalBorder = border("normalBorder");
     // Other extensions decorate the editor in their own handler; take the
     // installed one, after them, and leave the slot as they left it.
     setTimeout(() => {
@@ -246,11 +244,12 @@ class Vimify {
           copy: writeClipboard,
           notify: (text, level) => ctx.ui.notify(text, level),
           interrupt: () => ctx.abort(),
+          idle: () => ctx.isIdle(),
           leave: (request) => this.leaveFromPrompt(ctx, request),
           toPrompt: () => this.leaveReader?.(),
           style: themed(theme),
-          borderTop,
-          borderBottom,
+          insertBorder,
+          normalBorder,
           open: (target, tui) =>
             openTarget(target, {
               cwd: ctx.cwd,

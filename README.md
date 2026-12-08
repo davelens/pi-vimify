@@ -114,9 +114,9 @@ For a full reference of every action and text object, see
 | `escape` (prompt/reader normal)                | Switch between prompt editor and transcript reader |
 | `i` (reader normal)                            | Return to the prompt and enter insert mode         |
 | `a` (reader normal)                            | Return to the prompt and insert after the cursor   |
-| `escape`, `ctrl+[`, `ctrl+c` (insert, replace) | Leave insert for normal                            |
+| `escape`, `ctrl+[` (insert, replace)           | Leave insert for normal                            |
 | `escape`, `ctrl+c` (visual)                    | Leave the selection for normal                     |
-| `ctrl+c` (normal)                              | Interrupt the running response                     |
+| `ctrl+c` (prompt normal, insert)               | Interrupt the running response; Pi's own when idle |
 
 ### Moving and Scrolling
 
@@ -237,6 +237,10 @@ it is **not** the default setting:
       "insertBorder": {
         "top": "thinkingMedium",
         "bottom": "#6185cc"
+      },
+      "normalBorder": {
+        "top": "thinkingLow",
+        "bottom": "thinkingLow"
       }
     },
     "keys": {
@@ -322,6 +326,7 @@ For a full reference of every action and text object, see
 | `autowrap`                 | `false`                                                   | Wrap INSERT text at `textwidth` as it types                                                          |
 | `smartcase`                | `true`                                                    | Make the search case-sensitive when the query has an uppercase character                             |
 | `insertBorder`             | `{ "top": "thinkingMedium", "bottom": "thinkingMedium" }` | Prompt bar border colors in insert mode: Pi theme token or CSS color (`#rrggbb`, `oklch(...)`, etc.) |
+| `normalBorder`             | `{ "top": "thinkingLow", "bottom": "thinkingLow" }`       | Prompt bar border colors in normal, visual and search mode, same format as `insertBorder`            |
 
 `pi-vimify` also follows Pi's own `hideThinkingBlock` setting (for initial
 thinking fold state), `outputPad` setting (for transcript column alignment),
@@ -334,9 +339,9 @@ and Pi's editor keybindings inside the search input.
 Pi binds `escape` to `app.interrupt` by default, but `pi-vimify` uses `escape`
 to leave INSERT and thus shadows the original action.
 
-As an alternative, `ctrl+c` is bound to `interrupt` **in NORMAL mode**. So
-pressing `escape` + `ctrl+c` or just pressing `ctrl+c` twice always interrupt
-the current conversation.
+As an alternative, `ctrl+c` is bound to `interrupt` in the prompt's NORMAL
+and INSERT modes. While no response runs, `ctrl+c` goes to Pi as usual: it
+clears the prompt, and twice quits Pi.
 
 ## How It Compares
 
@@ -359,5 +364,5 @@ turns of features:
 | Macro              | 🟥                                                 | 🟥                                                               | 🟥                                                                                             | 🟩                                                                                             | 🟥                                                                     | 🟥                                                |
 | Named register     | 🟥                                                 | 🟥                                                               | 🟥                                                                                             | 🟩                                                                                             | 🟥                                                                     | 🟥                                                |
 | Ex commands        | 🟥                                                 | 🟨 quit, `:!cmd`, `:{pi-command}`                                | 🟨 quit forms (`:q`, `:qa`, `:q!`, `:qa!`) only                                                | 🟨 `:s`, `:d`, `:y`, `:pu`, `:t`, `:m`, `:j`, `:q`, prompt transforms; no shell or pi commands | 🟥                                                                     | 🟥                                                |
-| Mode indicator     | 🟨 configurable prompt border color in INSERT only | 🟩 cursor shape, footer label, mode-colored border and label     | 🟩 mode label in an editor border corner (`vimEditor.indicator`), opt-in cursor shape per mode | 🟩 mode label, pending state, and cursor shape on the prompt border                            | 🟩 `INPUT`/`NAV` label on the editor border                            | 🟩 `INSERT`/`NORMAL` label on the editor border   |
+| Mode indicator     | 🟩 mode label and mode-colored prompt border      | 🟩 cursor shape, footer label, mode-colored border and label     | 🟩 mode label in an editor border corner (`vimEditor.indicator`), opt-in cursor shape per mode | 🟩 mode label, pending state, and cursor shape on the prompt border                            | 🟩 `INPUT`/`NAV` label on the editor border                            | 🟩 `INSERT`/`NORMAL` label on the editor border   |
 | Customizability    | 🟩 custom options and keys                         | 🟨 custom options and mode-change shell hooks; no key remap      | 🟨 custom options (text width, clipboard, indicator position, cursor shape); no key remap      | 🟩 settings, keymaps, JS config                                                                | 🟥                                                                     | 🟥                                                |

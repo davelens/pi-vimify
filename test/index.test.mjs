@@ -1038,36 +1038,39 @@ describe("vimify", () => {
       }
     });
 
-    test("vimify.opts.insertBorder takes palette tokens or colour values", () => {
-      assert.deepEqual(
-        readConfig({
-          vimify: {
-            opts: { insertBorder: { top: "warning", bottom: "#abcdef" } },
-          },
-        }).insertBorder,
-        { top: "warning", bottom: "#abcdef" },
-        "a token and a literal are both settings",
-      );
-      assert.deepEqual(
-        readConfig({ vimify: { opts: { insertBorder: { top: "warning" } } } })
-          .insertBorder,
-        { top: "warning", bottom: readConfig({}).insertBorder.bottom },
-        "one line keeps its default",
-      );
-      for (const bad of [
-        "thinkingMedium",
-        null,
-        { top: "#123456", middle: "#abcdef" },
-        { top: "#xyz" },
-        { top: "not a token" },
-      ]) {
-        assert.throws(
-          () => readConfig({ vimify: { opts: { insertBorder: bad } } }),
-          /vimify\.opts\.insertBorder/,
-          JSON.stringify(bad),
+    for (const option of ["insertBorder", "normalBorder"]) {
+      test(`vimify.opts.${option} takes palette tokens or colour values`, () => {
+        assert.deepEqual(
+          readConfig({
+            vimify: {
+              opts: { [option]: { top: "warning", bottom: "#abcdef" } },
+            },
+          })[option],
+          { top: "warning", bottom: "#abcdef" },
+          "a token and a literal are both settings",
         );
-      }
-    });
+        assert.deepEqual(
+          readConfig({ vimify: { opts: { [option]: { top: "warning" } } } })[
+            option
+          ],
+          { top: "warning", bottom: readConfig({})[option].bottom },
+          "one line keeps its default",
+        );
+        for (const bad of [
+          "thinkingMedium",
+          null,
+          { top: "#123456", middle: "#abcdef" },
+          { top: "#xyz" },
+          { top: "not a token" },
+        ]) {
+          assert.throws(
+            () => readConfig({ vimify: { opts: { [option]: bad } } }),
+            new RegExp(`vimify\\.opts\\.${option}`),
+            JSON.stringify(bad),
+          );
+        }
+      });
+    }
 
     test("thinking starts folded only when Pi's setting says so", () => {
       assert.equal(readConfig({}).thinkingHidden, false);
@@ -6656,8 +6659,8 @@ describe("vimify", () => {
           shiftwidth: options.shiftwidth,
           textwidth: options.textwidth,
           autowrap: options.autowrap,
-          borderTop: options.borderTop,
-          borderBottom: options.borderBottom,
+          insertBorder: options.insertBorder,
+          normalBorder: options.normalBorder,
           readClipboard: options.readClipboard ?? (async () => calls.clipboard),
           copy:
             options.copy ??
@@ -6670,6 +6673,7 @@ describe("vimify", () => {
           interrupt: () => {
             calls.interrupted += 1;
           },
+          idle: options.idle,
           leave: (request) => {
             calls.left.push(request);
             return options.leave === undefined || options.leave(request);
@@ -6744,20 +6748,48 @@ describe("vimify", () => {
       assert.deepEqual(at.cursor(), { line: 0, col: 15 });
     });
 
-    test("INSERT paints the bar's two borders, NORMAL keeps Pi's colour", () => {
-      const top = (text) => `T${text}t`;
-      const bottom = (text) => `B${text}b`;
-      const at = open({ borderTop: top, borderBottom: bottom });
-      const rule = "─".repeat(10);
+    test("each mode paints the bar's two borders and names itself on the upper one", () => {
+      const paint = (mark) => ({
+        top: (text) => `<${mark}${text}>`,
+        bottom: (text) => `[${mark}${text}]`,
+      });
+      const at = open({
+        insertBorder: paint("I"),
+        normalBorder: paint("N"),
+      });
+      const bare = (line) => line.replace(/\x1b\[[0-9;]*m|<[IN]|>/g, "");
 
-      const inserted = at.editor.render(10);
-      assert.equal(inserted[0], `T${rule}t`, "upper line");
-      assert.equal(inserted.at(-1), `B${rule}b`, "lower line");
+      const inserted = at.editor.render(30);
+      assert.match(inserted[0], /^<I─+>.*<I INSERT ─>$/, "upper line");
+      assert.equal(bare(inserted[0]).length, 30, "the label keeps the width");
+      assert.equal(inserted.at(-1), `[I${"─".repeat(30)}]`, "lower line");
 
       at.leave();
-      const normal = at.editor.render(10);
-      assert.equal(normal[0], rule, "Pi's own colour is back");
-      assert.equal(normal.at(-1), rule);
+      const normal = at.editor.render(30);
+      assert.match(normal[0], /^<N─+>.*<N NORMAL ─>$/);
+      assert.equal(normal.at(-1), `[N${"─".repeat(30)}]`);
+
+      at.press("select");
+      assert.match(at.editor.render(30)[0], /VISUAL ─>$/);
+    });
+
+    test("the interrupt key aborts while Pi runs, and is Pi's own when idle", () => {
+      let idle = false;
+      const at = open({
+        keys: readConfig({}).keys.prompt,
+        idle: () => idle,
+      });
+      at.type("alpha");
+      at.pressIn([at.keys.i], "interrupt");
+      assert.equal(at.calls.interrupted, 1, "INSERT aborts the response");
+      assert.equal(at.text(), "alpha");
+
+      idle = true;
+      at.pressIn([at.keys.i], "interrupt");
+      assert.equal(at.calls.interrupted, 1, "nothing to abort: Pi takes it");
+      at.leave();
+      at.press("interrupt");
+      assert.equal(at.calls.interrupted, 1);
     });
 
     test("borderPaint reads a palette token, then a colour value", () => {
@@ -6766,18 +6798,18 @@ describe("vimify", () => {
         style: (text, { fg }) => `[${fg.r},${fg.g},${fg.b}]${text}`,
       };
       assert.equal(
-        borderPaint(theme, "top", "thinkingMedium")("x"),
+        borderPaint(theme, "insertBorder", "top", "thinkingMedium")("x"),
         "[97,133,204]x",
         "the theme's own medium-thinking colour",
       );
       assert.equal(
-        borderPaint(theme, "top", "#0000ff")("x"),
+        borderPaint(theme, "insertBorder", "top", "#0000ff")("x"),
         "[0,0,255]x",
         "a literal bypasses the palette",
       );
       assert.throws(
-        () => borderPaint(theme, "bottom", "orange"),
-        /vimify\.opts\.insertBorder\.bottom/,
+        () => borderPaint(theme, "normalBorder", "bottom", "orange"),
+        /vimify\.opts\.normalBorder\.bottom/,
         "an unknown token names the line",
       );
     });
@@ -8595,6 +8627,7 @@ describe("vimify", () => {
           selectList: {},
           colors: {
             thinkingMedium: { kind: "rgb", r: 97, g: 133, b: 204 },
+            thinkingLow: { kind: "rgb", r: 95, g: 135, b: 175 },
           },
           style: (text) => text,
         };
@@ -8776,6 +8809,7 @@ describe("vimify", () => {
             theme: {
               colors: {
                 thinkingMedium: { kind: "rgb", r: 97, g: 133, b: 204 },
+                thinkingLow: { kind: "rgb", r: 95, g: 135, b: 175 },
               },
               style: (text) => text,
             },

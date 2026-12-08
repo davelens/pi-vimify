@@ -15,13 +15,13 @@ INSERT.
 | `close`            | none                                                               | Return to the prompt in NORMAL mode (reader only)                    |
 | `closeInsert`      | `i`                                                                | Return to the prompt and enter INSERT (reader only)                  |
 | `closeInsertAfter` | `a`                                                                | Return to the prompt and enter INSERT after the cursor (reader only) |
-| `cancel`           | `escape`, `ctrl+[`, `ctrl+c` (insert); `escape`, `ctrl+c` (visual) | Leave insert or the selection for normal, or close the reader        |
-| `interrupt`        | `ctrl+c` (NORMAL)                                                  | Abort the running response, as Pi's `app.interrupt`                  |
+| `cancel`           | `escape`, `ctrl+[` (insert); `escape`, `ctrl+c` (visual)           | Leave insert or the selection for normal, or close the reader        |
+| `interrupt`        | `ctrl+c` (NORMAL, prompt INSERT)                                   | Abort the running response; Pi's own key when no response runs       |
 
 In the prompt's NORMAL mode `escape` is `toTranscript`, so `cancel` binds no
 key there. In a selection `ctrl+c` is still `cancel`, leaving the selection
-before it can interrupt. INSERT binds `cancel` to `escape`, `ctrl+[` and
-`ctrl+c`, so any of them leaves for NORMAL, as Vim's do.
+before it can interrupt. INSERT binds `cancel` to `escape` and `ctrl+[`, so
+either leaves for NORMAL, as Vim's do.
 
 ## Moving and Scrolling
 

@@ -14,6 +14,7 @@ import type { Theme, ThemeToken } from "@earendil-works/pi-coding-agent";
 import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
+  truncateToWidth,
   visibleWidth,
 } from "@earendil-works/pi-tui";
 
@@ -62,6 +63,7 @@ import type {
   ActionEffects,
   Click,
   Leave,
+  Mode,
   OpenTarget,
   OperatorApplier,
   OperatorRange,
@@ -94,6 +96,17 @@ const dataFor = (
   token: string,
 ): string => (tokens.length === 1 ? data : token);
 
+/** The name the bar's upper rule shows for each mode. */
+const MODE_LABELS: Record<Mode, string> = {
+  normal: "NORMAL",
+  insert: "INSERT",
+  replace: "REPLACE",
+  search: "SEARCH",
+  visual: "VISUAL",
+  "visual-line": "V-LINE",
+  "visual-block": "V-BLOCK",
+};
+
 /** The actions INSERT runs itself: they leave the mode, which the keymap cannot. */
 const INSERT_ACTIONS: ReadonlySet<string> = new Set(["cancel", "toTranscript"]);
 
@@ -121,6 +134,8 @@ export interface PromptOptions {
   readonly open?: (target: OpenTarget, tui: unknown) => Promise<void>;
   /** Abort the running response and its tools, as Pi's `app.interrupt`. */
   readonly interrupt?: () => void;
+  /** Whether Pi runs no response, so the interrupt key is Pi's own (`app.clear`). */
+  readonly idle?: () => boolean;
   /**
    * `ZZ`, `ZQ` and `ZR`: ask Pi to quit or restart; false while it cannot
    * leave yet and the request is not forced.
@@ -133,12 +148,16 @@ export interface PromptOptions {
   readonly toPrompt?: () => void;
   /** The reader's paint, so a Visual selection uses the same colors. */
   readonly style?: PaintStyle;
-  /**
-   * Paint for the bar's upper and lower border lines while INSERT or REPLACE
-   * types; null keeps Pi's own colour.
-   */
-  readonly borderTop?: ((text: string) => string) | null;
-  readonly borderBottom?: ((text: string) => string) | null;
+  /** Paint for the bar's border lines while INSERT or REPLACE types; null keeps Pi's own colour. */
+  readonly insertBorder?: BorderPaint | null;
+  /** Paint for the bar's border lines in every other mode. */
+  readonly normalBorder?: BorderPaint | null;
+}
+
+/** Paint for the bar's upper and lower border lines. */
+export interface BorderPaint {
+  readonly top: (text: string) => string;
+  readonly bottom: (text: string) => string;
 }
 
 /** Where a caret sits in a prompt: the row, and the cell within that row. */
@@ -158,10 +177,6 @@ interface EditorLike {
   getText(): string;
   getCursor(): PromptCursor;
   render?(width: number): string[];
-  /** The bar's top and bottom rules, which Pi colours through `borderColor`. */
-  renderTopBorder?(width: number, hiddenLineCount: number): string;
-  renderBottomBorder?(width: number, hiddenLineCount: number): string;
-  borderColor?: (text: string) => string;
   /** Pi's own `Ctrl-]` character jump waits for a character while this is set. */
   jumpMode?: unknown;
   /** Pi's own editor state and the operations the prompt's edits share. */
@@ -354,11 +369,12 @@ class PromptSession {
       notify: options.notify ?? (() => {}),
       open: options.open ?? (async () => {}),
       interrupt: options.interrupt ?? (() => {}),
+      idle: options.idle ?? (() => false),
       leave: options.leave ?? (() => false),
       toPrompt: options.toPrompt ?? (() => {}),
       style: options.style ?? DEFAULT_STYLE,
-      borderTop: options.borderTop ?? null,
-      borderBottom: options.borderBottom ?? null,
+      insertBorder: options.insertBorder ?? null,
+      normalBorder: options.normalBorder ?? null,
     };
     this.style = this.options.style;
     this.state = this.readState("insert");
@@ -397,6 +413,15 @@ class PromptSession {
     // NORMAL and the search box enter only when nothing is held, so Esc keeps
     // its cancel role; the selections enter at any time.
     return mode === "normal" || mode === "search" ? isIdle(this.state) : true;
+  }
+
+  /** Whether this key is `interrupt` with no response to abort, so Pi's own binding takes it. */
+  passesInterrupt(data: string): boolean {
+    if (!this.options.idle()) return false;
+    const tokens = normalizeKey(data, KEY_OPTIONS);
+    if (tokens.length !== 1) return false;
+    const keymap = promptKeymap(this.options.keys, this.state.mode);
+    return keymap.actions.get(tokens[0])?.name === "interrupt";
   }
 
   /** Whether Pi waits for no key of its own and offers no autocomplete. */
@@ -444,12 +469,16 @@ class PromptSession {
     return this.editor.getText();
   }
 
-  /** The paint for one border line while INSERT or REPLACE types, else null. */
-  borderPaint(side: "top" | "bottom"): ((text: string) => string) | null {
-    if (this.state.mode !== "insert" && this.state.mode !== "replace") {
-      return null;
-    }
-    return this.options[side === "top" ? "borderTop" : "borderBottom"];
+  /** Recolour the bar's two rules in the mode's paint, and name the mode at the upper rule's end. */
+  paintRules(lines: string[]): string[] {
+    // The query box is drawn over the upper rows and keeps its own frame.
+    if (this.state.prompt !== null) return lines;
+    const mode = this.state.mode;
+    const paint =
+      mode === "insert" || mode === "replace"
+        ? this.options.insertBorder
+        : this.options.normalBorder;
+    return paintRules(lines, MODE_LABELS[mode], paint);
   }
 
   /**
@@ -2589,9 +2618,12 @@ export function installPromptEntry(
         enter();
         return;
       }
+      if (session.passesInterrupt(data)) {
+        handle(data);
+        return;
+      }
       session.handleInput(data);
     };
-    paintBorders(editor, session);
     return clickable(hideCursor(editor, session), enter, options);
   };
   Object.defineProperty(factory, OURS, { value: true });
@@ -2715,12 +2747,14 @@ function paintPromptMarks(
  * colour value.
  *
  * @param theme - Pi's active theme, whose palette resolves a token.
+ * @param option - The setting, named in an error about it.
  * @param side - The line, named in an error about the setting.
  * @param value - A token such as `thinkingMedium`, or a value `parseColor` reads.
  * @throws Error when the active theme has no such token.
  */
 export function borderPaint(
   theme: Theme,
+  option: "insertBorder" | "normalBorder",
   side: "top" | "bottom",
   value: string,
 ): (text: string) => string {
@@ -2729,60 +2763,46 @@ export function borderPaint(
   const token = value as ThemeToken;
   if (theme.colors[token] === undefined) {
     throw new Error(
-      `vimify.opts.insertBorder.${side}: ${JSON.stringify(value)} is not a theme token or a colour`,
+      `vimify.opts.${option}.${side}: ${JSON.stringify(value)} is not a theme token or a colour`,
     );
   }
   return (text) => theme.style(text, { fg: theme.colors[token] });
 }
 
 /**
- * Colour the bar's two border rules with the prompt's INSERT paint.
+ * Recolour the bar's two rules and name the mode at the upper rule's right end.
  *
- * Pi draws each rule through `borderColor`, so the wrapper swaps the paint in
- * for the original call and puts Pi's own colour back afterwards.
+ * The rules are found in the drawn rows rather than through Pi's border calls,
+ * so an editor that draws its own rules over Pi's, as pi-powerline does, gets
+ * them too: the upper rule is the first row, the lower one the last row that
+ * starts with a rule, above any autocomplete.
  */
-function paintBorders(editor: EditorLike, session: PromptSession): void {
-  editor.renderTopBorder = paintedBorder(
-    editor,
-    session,
-    "top",
-    editor.renderTopBorder,
+function paintRules(
+  lines: string[],
+  label: string,
+  paint: BorderPaint | null,
+): string[] {
+  const isRule = (line: string): boolean =>
+    line.replace(ESCAPE, "").startsWith("─");
+  const bottom = lines.findLastIndex(
+    (line, index) => index > 0 && isRule(line),
   );
-  editor.renderBottomBorder = paintedBorder(
-    editor,
-    session,
-    "bottom",
-    editor.renderBottomBorder,
-  );
+  if (bottom === -1 || !isRule(lines[0])) return lines;
+  const top = paint?.top ?? ((text: string) => text);
+  const tag = ` ${label} ─`;
+  const kept = visibleWidth(lines[0]) - visibleWidth(tag);
+  const out = [...lines];
+  out[0] =
+    kept > 0
+      ? recolourRule(truncateToWidth(lines[0], kept, ""), top) + top(tag)
+      : recolourRule(lines[0], top);
+  if (paint !== null) out[bottom] = recolourRule(lines[bottom], paint.bottom);
+  return out;
 }
 
-/**
- * Wrap one border rule so it draws in the prompt's INSERT paint while typing.
- *
- * @param render - Pi's rule, or undefined when this editor draws none.
- * @returns The wrapped rule; Pi's border colour is restored after each draw.
- */
-function paintedBorder(
-  editor: EditorLike,
-  session: PromptSession,
-  side: "top" | "bottom",
-  render: ((width: number, hiddenLineCount: number) => string) | undefined,
-): ((width: number, hiddenLineCount: number) => string) | undefined {
-  if (render === undefined) return undefined;
-  const draw = render.bind(editor);
-  return (width, hiddenLineCount) => {
-    const paint = session.borderPaint(side);
-    const own = editor.borderColor;
-    if (paint === null || own === undefined)
-      return draw(width, hiddenLineCount);
-    editor.borderColor = paint;
-    try {
-      return draw(width, hiddenLineCount);
-    } finally {
-      editor.borderColor = own;
-    }
-  };
-}
+/** Paint every run of rule characters in a row, keeping its other colours. */
+const recolourRule = (line: string, paint: (text: string) => string): string =>
+  line.replace(/─+/g, (run) => paint(run));
 
 /** Hide the prompt's cursor while the reader is open, keeping the key handler. */
 function hideCursor(editor: EditorLike, session?: PromptSession): EditorLike {
@@ -2790,7 +2810,10 @@ function hideCursor(editor: EditorLike, session?: PromptSession): EditorLike {
   if (render === undefined) return editor;
   editor.render = (width: number): string[] => {
     const lines = render(width);
-    const painted = session?.paint(lines, width) ?? lines;
+    const painted =
+      session === undefined
+        ? lines
+        : session.paintRules(session.paint(lines, width));
     // While reading, the marker that positions the hardware cursor and the fake
     // cursor cell both go: the reader shows the only cursor.
     return reading

@@ -49,8 +49,8 @@ export type ModeOf<Z extends KeyZone> = (typeof ZONES)[Z][number];
 /** Every mode a settings table can name. */
 export type KeyMode = ModeOf<KeyZone>;
 
-/** Colours the prompt bar's upper and lower border lines in INSERT mode. */
-export interface InsertBorder {
+/** Colours the prompt bar's upper and lower border lines in one mode. */
+export interface Border {
   /**
    * The upper line: a theme token such as `thinkingMedium`, or a colour value
    * such as `#6185cc` or `oklch(...)`.
@@ -649,7 +649,7 @@ export const DEFAULT_KEYS: {
     i: {
       "escape": "cancel",
       "ctrl+[": "cancel",
-      "ctrl+c": "cancel",
+      "ctrl+c": "interrupt",
     },
     n: {
       "down": "down",
@@ -1212,7 +1212,9 @@ export interface Config {
   /** Columns Pi pads every transcript row with, from its `outputPad` setting. */
   readonly pad: number;
   /** The prompt bar's upper and lower border colours in INSERT mode. */
-  readonly insertBorder: InsertBorder;
+  readonly insertBorder: Border;
+  /** The prompt bar's border colours in NORMAL, Visual and search. */
+  readonly normalBorder: Border;
   /** Keys each zone and mode dispatches: the transcript reader and the prompt editor. */
   readonly keys: ZoneKeymaps;
 }
@@ -1605,7 +1607,9 @@ export interface Opts {
    * The prompt bar's border lines in INSERT mode; they start as the palette's
    * `thinkingMedium` colour above and below.
    */
-  readonly insertBorder: InsertBorder;
+  readonly insertBorder: Border;
+  /** The border lines in every other mode; they start as `thinkingLow`. */
+  readonly normalBorder: Border;
 }
 
 /**
@@ -1619,6 +1623,7 @@ export const DEFAULT_OPTS: Opts = {
   autowrap: false,
   smartcase: true,
   insertBorder: { top: "thinkingMedium", bottom: "thinkingMedium" },
+  normalBorder: { top: "thinkingLow", bottom: "thinkingLow" },
 };
 
 /**
@@ -1734,6 +1739,7 @@ export function compileConfig(settings: Settings): Config {
     autowrap: settings.opts.autowrap,
     smartcase: settings.opts.smartcase,
     insertBorder: settings.opts.insertBorder,
+    normalBorder: settings.opts.normalBorder,
     keys: {
       transcript: compileKeys(settings.keys.transcript),
       prompt: compileEditorKeys(settings.keys.prompt),
@@ -1823,7 +1829,8 @@ function optsSetting(value: unknown): Opts {
     smartcase: booleanSetting("smartcase", opts.smartcase),
     // Half a border is still a border: its two lines merge with their defaults
     // one by one, unlike the scalars a spread replaces whole.
-    insertBorder: insertBorderSetting(raw.insertBorder),
+    insertBorder: borderSetting("insertBorder", raw.insertBorder),
+    normalBorder: borderSetting("normalBorder", raw.normalBorder),
   };
 }
 
@@ -1863,34 +1870,41 @@ function booleanSetting(
   return value;
 }
 
-/** `vimify.opts.insertBorder`: the prompt bar's two border colours in INSERT. */
-function insertBorderSetting(value: unknown): InsertBorder {
-  if (value === undefined) return { ...DEFAULT_OPTS.insertBorder };
+/** `vimify.opts.insertBorder` or `normalBorder`: the prompt bar's two border colours. */
+function borderSetting(
+  option: "insertBorder" | "normalBorder",
+  value: unknown,
+): Border {
+  if (value === undefined) return { ...DEFAULT_OPTS[option] };
   if (!isRecord(value)) {
-    throw new Error(`${SETTINGS_KEY}.opts.insertBorder must be an object`);
+    throw new Error(`${SETTINGS_KEY}.opts.${option} must be an object`);
   }
   for (const name of Object.keys(value)) {
     if (name !== "top" && name !== "bottom") {
       throw new Error(
-        `${SETTINGS_KEY}.opts.insertBorder.${name}: not a setting (top, bottom)`,
+        `${SETTINGS_KEY}.opts.${option}.${name}: not a setting (top, bottom)`,
       );
     }
   }
   return {
-    top: borderColorSetting("top", value.top),
-    bottom: borderColorSetting("bottom", value.bottom),
+    top: borderColorSetting(option, "top", value.top),
+    bottom: borderColorSetting(option, "bottom", value.bottom),
   };
 }
 
 /** One border colour: a theme token, or a value `parseColor` reads. */
-function borderColorSetting(name: "top" | "bottom", value: unknown): string {
-  if (value === undefined) return DEFAULT_OPTS.insertBorder[name];
+function borderColorSetting(
+  option: "insertBorder" | "normalBorder",
+  name: "top" | "bottom",
+  value: unknown,
+): string {
+  if (value === undefined) return DEFAULT_OPTS[option][name];
   if (
     typeof value !== "string" ||
     (literalColor(value) === undefined && !isThemeToken(value))
   ) {
     throw new Error(
-      `${SETTINGS_KEY}.opts.insertBorder.${name}: ${JSON.stringify(value)} is not a theme token or a colour`,
+      `${SETTINGS_KEY}.opts.${option}.${name}: ${JSON.stringify(value)} is not a theme token or a colour`,
     );
   }
   return value;
